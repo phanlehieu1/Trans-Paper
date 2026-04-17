@@ -3,7 +3,7 @@ import re
 from pathlib import Path
 from dataclasses import dataclass
 
-COMMAND_RE = re.compile(r'\\(input|include)\s*\{([^}]+)\}')
+COMMAND_RE = re.compile(r'\\(input|include|bibliography)\s*\{([^}]+)\}')
 
 @dataclass
 class SourceLocation:
@@ -91,11 +91,33 @@ def flatten(file_path: str | Path) -> tuple[str, list[SourceLocation]]:
                     if cmd == 'include':
                         flattened_lines.append(r'\clearpage')
                         source_map.append(SourceLocation(str(resolved_path), line_num))
-                        
+
                     process_file(target_path)
-                    
+
                     if cmd == 'include':
                         flattened_lines.append(r'\clearpage')
+                        source_map.append(SourceLocation(str(resolved_path), line_num))
+                elif cmd == 'bibliography':
+                    # If \bibliography is called, look for a corresponding .bbl file in the same directory as the main file
+                    # We usually assume the .bbl has the same name as the main tex file, or we can look for it
+                    # But the simplest is to look for `main.bbl` in the directory, or a `.bbl` matching the current file
+                    bbl_path = start_path.with_suffix('.bbl')
+                    if bbl_path.is_file():
+                        try:
+                            with open(bbl_path, 'r', encoding='utf-8') as f:
+                                bbl_content = f.read()
+                            flattened_lines.append(bbl_content)
+                            # Append source map roughly for the bbl lines
+                            for _ in bbl_content.splitlines():
+                                source_map.append(SourceLocation(str(bbl_path), line_num))
+                        except Exception:
+                            failed_cmd = code_part[start:end]
+                            flattened_lines.append(failed_cmd)
+                            source_map.append(SourceLocation(str(resolved_path), line_num))
+                    else:
+                        # Fallback to keep the original command if .bbl is not found
+                        failed_cmd = code_part[start:end]
+                        flattened_lines.append(failed_cmd)
                         source_map.append(SourceLocation(str(resolved_path), line_num))
                 else:
                     failed_cmd = code_part[start:end]

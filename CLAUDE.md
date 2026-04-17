@@ -24,5 +24,5 @@ Công cụ tự động hóa dịch các bài báo khoa học từ Arxiv (source
    - Bắt lỗi từ stdout/stderr của `xelatex`. Nếu có lỗi (ví dụ thiếu ngoặc `}`), trích xuất dòng bị lỗi và gửi lại cho LLM để tự động sửa (Self-Correction Loop).
 
 ## Commands / Scripts
-*(Sẽ được cập nhật khi dự án bước vào giai đoạn code)*
-- Chạy thử nghiệm: `python main.py --id <arxiv-id>` (Dự kiến)
+- Chạy pipeline trên một file .tex có sẵn: `python main.py <path/to/main.tex>`
+- Tùy chọn `--output_dir` (mặc định là `output`), `--skip-compile` (để bỏ qua auto-fix)
