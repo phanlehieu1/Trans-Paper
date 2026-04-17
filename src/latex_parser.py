@@ -1,10 +1,19 @@
 import re
+import logging
 from pylatexenc.latexwalker import LatexWalker, LatexMathNode, LatexEnvironmentNode, LatexMacroNode
+
+logger = logging.getLogger(__name__)
 
 class LatexParser:
     def __init__(self):
         # Define macros that should be masked entirely (including their arguments)
-        self.target_macros = {'cite', 'ref', 'includegraphics', 'label'}
+        self.target_macros = {'cite', 'ref', 'includegraphics', 'label', 'url', 'href'}
+        
+        # Environments that should be entirely masked (no text translation inside)
+        self.math_envs = {
+            'equation', 'equation*', 'align', 'align*', 'eqnarray', 'eqnarray*', 
+            'math', 'displaymath', 'gather', 'gather*', 'multline', 'multline*'
+        }
 
     def mask_latex(self, text: str) -> tuple[str, dict]:
         """
@@ -17,12 +26,14 @@ class LatexParser:
         math_counter = 1
         cmd_counter = 1
 
-        # error_mode='none' is used instead of tolerate_errors=True in newer versions of pylatexenc
-        walker = LatexWalker(text, tolerate_error=True)
+        # Use pylatexenc default mode. The previous tolerate_error flag is not recognized
+        # in the current version of pylatexenc.
+        walker = LatexWalker(text)
         try:
             nodes, _, _ = walker.get_latex_nodes()
-        except Exception:
+        except Exception as e:
             # Fallback if extremely broken
+            logger.warning(f"Failed to parse LaTeX AST: {e}")
             nodes = []
 
         replacements = []
@@ -34,12 +45,36 @@ class LatexParser:
 
             for node in node_list:
                 # 1. Mask Environment Nodes (\begin{...} ... \end{...})
-                # Do this first since math nodes can be inside environments, but we want to mask the whole environment if possible
                 if isinstance(node, LatexEnvironmentNode):
-                    placeholder = f"[[ENV_{env_counter}]]"
-                    env_counter += 1
-                    replacements.append((node.pos, node.pos + node.len, placeholder))
-                    continue  # Do not traverse children of a masked node
+                    env_name = node.environmentname
+                    if env_name in self.math_envs:
+                        # Mask the entire environment (equation, align, etc.)
+                        placeholder = f"[[ENV_{env_counter}]]"
+                        env_counter += 1
+                        replacements.append((node.pos, node.pos + node.len, placeholder))
+                        continue  # Do not traverse children
+                    else:
+                        # For text environments (abstract, figure, itemize, etc.),
+                        # only mask the \begin{} and \end{} tags to allow the inner text
+                        # to be translated.
+                        
+                        # length of \begin{env_name}
+                        begin_len = 8 + len(env_name) 
+                        begin_placeholder = f"[[BEGIN_{env_name}_{env_counter}]]"
+                        replacements.append((node.pos, node.pos + begin_len, begin_placeholder))
+                        
+                        # length of \end{env_name}
+                        end_len = 6 + len(env_name)
+                        end_pos = node.pos + node.len - end_len
+                        end_placeholder = f"[[END_{env_name}_{env_counter}]]"
+                        replacements.append((end_pos, end_pos + end_len, end_placeholder))
+                        
+                        env_counter += 1
+                        
+                        # Continue traversing to mask internal math or macros
+                        if hasattr(node, 'nodelist') and node.nodelist:
+                            traverse(node.nodelist)
+                        continue
 
                 # 2. Mask Math Nodes ($...$, $$...$$, \(...\), \[...\])
                 elif isinstance(node, LatexMathNode):
