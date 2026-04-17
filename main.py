@@ -3,8 +3,8 @@ import os
 import logging
 from pathlib import Path
 
-# Fix import to use the module function instead of a class
 from src.arxiv_downloader import download_and_extract
+from src.flattener import flatten
 from src.latex_parser import LatexParser
 from src.chunker import chunk_text
 from src.translator import Translator
@@ -15,8 +15,9 @@ logger = logging.getLogger(__name__)
 def process_file(file_path: str, output_dir: str):
     logger.info(f"Processing file: {file_path}")
     
-    with open(file_path, "r", encoding="utf-8") as f:
-        original_text = f.read()
+    # 0. Flatten the latex file to resolve \input and \include
+    logger.info("Flattening LaTeX files...")
+    flattened_text, source_map = flatten(file_path)
 
     # Initialize modules
     parser = LatexParser()
@@ -24,11 +25,10 @@ def process_file(file_path: str, output_dir: str):
 
     # Step 1: Mask
     logger.info("Masking LaTeX syntax...")
-    masked_text, mapping = parser.mask_latex(original_text)
+    masked_text, mapping = parser.mask_latex(flattened_text)
 
     # Step 2: Chunk
     logger.info("Chunking text...")
-    # Giữ max_tokens nhỏ một chút để dễ test, hoặc tuỳ chỉnh theo limit của mô hình
     chunks = chunk_text(masked_text, max_tokens=1500)
     logger.info(f"Split into {len(chunks)} chunks.")
 
@@ -37,7 +37,6 @@ def process_file(file_path: str, output_dir: str):
     for i, chunk in enumerate(chunks, 1):
         logger.info(f"Translating chunk {i}/{len(chunks)}...")
         try:
-            # Check if this is an empty string or just whitespace
             if not chunk.strip():
                 translated_chunks.append(chunk)
                 continue
@@ -52,7 +51,7 @@ def process_file(file_path: str, output_dir: str):
 
     # Step 4: Combine & Unmask
     logger.info("Combining and unmasking translated chunks...")
-    joined_translated_masked = "".join(translated_chunks) # Using "" instead of "\n\n" because chunks already include the delimiters from chunker.py
+    joined_translated_masked = "".join(translated_chunks)
     final_text = parser.unmask_latex(joined_translated_masked, mapping)
 
     # Save output
@@ -64,7 +63,6 @@ def process_file(file_path: str, output_dir: str):
         f.write(final_text)
         
     logger.info(f"Translation complete! Output saved to: {out_file}")
-
 
 def main():
     parser = argparse.ArgumentParser(description="Trans-Paper: Arxiv Translation Auto-Agent")
@@ -84,13 +82,11 @@ def main():
         logger.info(f"Downloading Arxiv ID: {args.id}")
         source_dir = download_and_extract(args.id, base_output_dir="downloads")
         
-        # Tìm file .tex chính (thường là main.tex hoặc có tên trùng với ID)
         tex_files = list(Path(source_dir).glob("*.tex"))
         if not tex_files:
             logger.error("No .tex files found in the downloaded source.")
             return
             
-        # Ưu tiên main.tex
         main_tex = next((f for f in tex_files if f.name.lower() == "main.tex"), tex_files[0])
         process_file(str(main_tex), args.out)
 
